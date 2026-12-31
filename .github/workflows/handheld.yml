@@ -115,7 +115,7 @@ jobs:
           }
           Expand-Archive base.zip -DestinationPath portable
           Copy-Item launcher/src-tauri/target/release/tequila-launcher.exe portable/tequila-launcher.exe -Force
-          Set-Content portable/TEST-BUILD.txt -Encoding utf8 "Unofficial Windows x64 test. Launcher $env:GITHUB_SHA with the original handheld.1 runtime. Start tequila-launcher.exe and select Play > Apply Handheld. Check D3D12, SDL3 and FSR in Runtimes. Undo restores the previous profile. Experimental RDNA 3 shadows are optional in Play > Quick settings and apply on the next Native start. No game files included."
+          Set-Content portable/TEST-BUILD.txt -Encoding utf8 "Unofficial Windows x64 test. Launcher $env:GITHUB_SHA with the original handheld.1 runtime. Start tequila-launcher.exe and select Play > Apply Handheld. Check D3D12, SDL3 and FSR in Runtimes. Undo restores the previous profile. Experimental RDNA 3 shadows are optional in Play > Quick settings and apply on the next Native start. Leave ray tracing off to try nearby sun and local light shadow tuning. No game files included."
           $dir = (Resolve-Path portable).Path
           Remove-Item portable/SHA256SUMS.txt
           Get-ChildItem $dir -File -Recurse | ForEach-Object {
@@ -153,16 +153,20 @@ jobs:
           cat > notes.md <<'NOTES'
           Unofficial Windows x64 test build. No game data is included. Physical handheld performance has not been benchmarked.
 
-          **Updating from Handheld Test 1 or 2?** Close Tequila and replace only `tequila-launcher.exe` in your existing handheld folder. Your installed runtimes stay in place.
+          **Updating from Handheld Test 1, 2 or 3?** Close Tequila and replace only `tequila-launcher.exe` in your existing handheld folder. Your installed runtimes stay in place.
 
           1. For a fresh install, extract the Windows ZIP, open `tequila-launcher.exe` and finish initial setup.
           2. In **Runtimes**, verify D3D12 Agility, SDL3 and AMD FidelityFX (FSR). Install any of those marked missing.
           3. Select **Play → Apply Handheld** once. **Undo** restores the previous preset settings.
 
-          4. In **Play → Quick settings**, switch on **Experimental RDNA 3 shadows** to try the AMD Phoenix shadow fixes at the next Native start. This is off by default. It uses the existing AMD RT shadow fix and leaves ray tracing unchanged. Turn it off and restart the game to revert.
+          4. Leave **Ray Tracing** off. In **Play → Quick settings**, turn on **Experimental RDNA 3 shadows** and restart the game. If the switch was already on in Test 3, the new behavior applies on your next Native launch.
+
+          With ray tracing off, the switch uses Native shadow maps on supported game builds. It shifts sunlight detail closer to the camera and gives nearby lights a better chance of using higher quality shadows. Shadow map sizes stay unchanged. Check for earlier shadow transitions in the distance and slower frames around many lights. To revert, turn off the switch and restart through the regular launcher.
+
+          **Sharp Sun & Night Shadows** takes priority if enabled separately. With ray tracing enabled, the switch still uses the original AMD Phoenix fixes and requires **AMD RT shadow fix**. The switch starts off on a fresh install and never turns on ray tracing.
 
           Native renderer, Series S, 1600×900, FSR Quality, lighter texture streaming, textures one level down and a 60 FPS cap. Frame generation, ray tracing, path tracing, full-detail reflections, sharper textures, VSync and HDR start off. The preset leaves system power, display and memory allocation alone. The original runtime is unchanged.
           NOTES
           printf '\nSHA-256 for the ZIP\n\n`%s`\n' "$(sha256sum "$asset" | cut -d' ' -f1)" >> notes.md
           printf '\nSHA-256 for the standalone launcher update\n\n`%s`\n' "$(sha256sum verify/tequila-launcher.exe | cut -d' ' -f1)" >> notes.md
-          gh release create v1.0.0-handheld.3 "$asset" verify/tequila-launcher.exe --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease --title 'Tequila 1.0.0 Handheld Test 3' --notes-file notes.md
+          gh release create v1.0.0-handheld.4 "$asset" verify/tequila-launcher.exe --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease --title 'Tequila 1.0.0 Handheld Test 4' --notes-file notes.md

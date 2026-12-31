@@ -937,6 +937,18 @@ pub fn phoenix_shadow_shortcut() -> bool {
     std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() == Ok("1")
 }
 
+// Native csm_tuning reads these at startup, independent of the RT shaders.
+// Keep the original atlas sizes. Bias the sun splits toward the camera
+// (stock 0.90) and let nearby lights qualify for a higher shadow tier sooner.
+// These are defaults only. Debug settings and inherited variables win.
+fn handheld_shadow_maps(child: &mut Command, debug: &[(String, String)]) {
+    for (key, value) in [("LARP_CSM_LAMBDA", "0.92"), ("LARP_LOCAL_TIER_BOOST", "1.25")] {
+        if crate::debug_vars::given(debug, key).is_none() {
+            child.env(key, value);
+        }
+    }
+}
+
 fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> {
     let dry_run = is_dry_run();
     let paths = &config.paths;
@@ -977,14 +989,26 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child
         .env("LARP_GAME_DIR", &paths.game_dir)
         .env("LARP_CACHE_DIR", &paths.cache_dir);
+    let saved_settings = if paths.data_dir.is_absolute() {
+        crate::settings::load(&paths.data_dir).unwrap_or_default()
+    } else {
+        Values::new()
+    };
     let launch = &config.launch;
     if native::chosen(config) {
         // Existing shortcuts opt in for a single launcher session.
         if launch.handheld_streaming || std::env::var("LARP_PC_HANDHELD").as_deref() == Ok("1") {
             child.env("LARP_PC_HANDHELD", "1");
         }
-        if launch.rdna2_shadow_fix && (launch.phoenix_shadows || phoenix_shadow_shortcut()) {
-            child.env("LARP_PC_PHOENIX_SHADOWS", "1");
+        if launch.phoenix_shadows || phoenix_shadow_shortcut() {
+            if saved_settings.get("ray_tracing").is_some_and(|v| v == "off") {
+                // The separate Sharp Sun & Night Shadows preset owns these controls when selected.
+                if !launch.sharp_shadows {
+                    handheld_shadow_maps(&mut child, &debug);
+                }
+            } else if launch.rdna2_shadow_fix {
+                child.env("LARP_PC_PHOENIX_SHADOWS", "1");
+            }
         }
     }
     if paths.data_dir.is_absolute() {
@@ -1082,11 +1106,6 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
     }
-    let saved_settings = if paths.data_dir.is_absolute() {
-        crate::settings::load(&paths.data_dir).unwrap_or_default()
-    } else {
-        Values::new()
-    };
     let xess_fg_mult = if saved_settings
         .get("frame_generator")
         .map(String::as_str)
@@ -3997,6 +4016,68 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn phoenix_shadows_with_handheld_use_shadow_maps_without_rt() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        shader_fixture(root);
+        fs::write(root.join(GAME_EXE), b"exe").unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.game_dir = root.into();
+        cfg.paths.larp_exe = root.join("tequila.exe");
+        cfg.paths.cache_dir = root.join("cache");
+        cfg.paths.data_dir = root.join("data");
+        crate::handheld::change(root, &cfg, false).unwrap();
+        cfg.launch = Config::parse_saved(&fs::read(root.join("launcher-config.json")).unwrap()).unwrap().launch;
+        let before = settings::load(&cfg.paths.data_dir).unwrap();
+        assert_eq!(before["ray_tracing"], "off");
+        assert_eq!(before["path_tracing"], "off");
+        assert!(cfg.launch.handheld_streaming);
+        let read = |cmd: &Command, name: &str| cmd.get_envs().find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+        for engine in [config::ENGINE_CLASSIC, config::ENGINE_NATIVE] {
+            cfg.launch.engine = engine.into();
+            for master in [false, true] {
+                cfg.launch.rdna2_shadow_fix = master;
+                for enabled in [false, true, false] {
+                    cfg.launch.phoenix_shadows = enabled;
+                    for kind in [Kind::Play, Kind::Shaders] {
+                        let cmd = prepare_command(&cfg, root, kind).unwrap();
+                        let active = engine == config::ENGINE_NATIVE && enabled;
+                        assert_eq!(read(&cmd, "LARP_CSM_LAMBDA").as_deref(), active.then_some("0.92"));
+                        assert_eq!(read(&cmd, "LARP_LOCAL_TIER_BOOST").as_deref(), active.then_some("1.25"));
+                        for key in ["LARP_PC_PHOENIX_SHADOWS", "LARP_SHADOW_FIX", "LARP_CSM_RES", "LARP_LOCAL_RES"] {
+                            assert_eq!(read(&cmd, key), None);
+                        }
+                    }
+                }
+            }
+        }
+        cfg.launch.engine = config::ENGINE_NATIVE.into();
+        cfg.launch.rdna2_shadow_fix = true;
+        cfg.launch.phoenix_shadows = true;
+        cfg.launch.sharp_shadows = true;
+        let sharp = prepare_command(&cfg, root, Kind::Play).unwrap();
+        assert_eq!(read(&sharp, "LARP_SHADOW_FIX").as_deref(), Some("1"));
+        assert_eq!(read(&sharp, "LARP_CSM_LAMBDA"), None);
+        assert_eq!(read(&sharp, "LARP_LOCAL_TIER_BOOST"), None);
+        cfg.launch.sharp_shadows = false;
+        cfg.launch.debug_vars = "LARP_CSM_LAMBDA=stock".into();
+        let custom = prepare_command(&cfg, root, Kind::Play).unwrap();
+        assert_eq!(read(&custom, "LARP_CSM_LAMBDA").as_deref(), Some("stock"));
+        assert_eq!(read(&custom, "LARP_LOCAL_TIER_BOOST").as_deref(), Some("1.25"));
+        assert_eq!(settings::load(&cfg.paths.data_dir).unwrap(), before);
+
+        cfg.launch.debug_vars.clear();
+        for mode in ["hardware", "software"] {
+            settings::save(&cfg.paths.data_dir, &Values::from([("ray_tracing".into(), mode.into())])).unwrap();
+            let rt = prepare_command(&cfg, root, Kind::Play).unwrap();
+            assert_eq!(read(&rt, "LARP_PC_PHOENIX_SHADOWS").as_deref(), Some("1"));
+            assert_eq!(read(&rt, "LARP_CSM_LAMBDA"), None);
+            assert_eq!(read(&rt, "LARP_LOCAL_TIER_BOOST"), None);
         }
     }
 

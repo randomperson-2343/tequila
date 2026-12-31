@@ -68,6 +68,8 @@ pub struct Paths {
 pub struct LaunchOptions {
     /// Which version of the game Play starts: [`ENGINE_NATIVE`] or [`ENGINE_CLASSIC`].
     pub engine: String,
+    #[serde(default)]
+    pub handheld_streaming: bool,
     pub console: String,
     pub resolution: String,
     /// Target monitor index (`"default"` or `"1"`..=`"16"`, passed via `LARP_DISPLAY`).
@@ -293,6 +295,7 @@ impl Default for LaunchOptions {
         let amd = crate::settings::amd_gpu();
         Self {
             engine: DEFAULT_ENGINE.into(),
+            handheld_streaming: false,
             console: default_console().into(),
             resolution: DEFAULT.into(),
             display: DEFAULT.into(),

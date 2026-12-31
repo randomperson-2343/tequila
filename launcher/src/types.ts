@@ -39,6 +39,7 @@ export interface Paths {
 
 export interface LaunchOptions {
   engine: string
+  handheldStreaming: boolean
   console: string
   resolution: string
   /** Target monitor index (`"default"` or `"1"`..=`"16"`, passed via `LARP_DISPLAY`). */

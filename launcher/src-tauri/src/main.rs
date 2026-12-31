@@ -12,6 +12,7 @@ mod discord_rpc;
 mod foreground;
 mod game_state;
 mod hardware;
+mod handheld;
 mod marketplace;
 mod migrate;
 mod mods;
@@ -1372,6 +1373,8 @@ fn main() {
             apply_ps5_pro_preset,
             apply_ps5_pro_rt_preset,
             apply_console_preset,
+            handheld::handheld_preset,
+            handheld::handheld_backup,
             reset_settings,
             restore_settings_backup,
             load_bindings,

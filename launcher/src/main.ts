@@ -243,6 +243,7 @@ let runtimesChecked = false
 let runtimeRequest = 0
 let settingsRequest = 0
 let hasSettingsBackup = false
+let hasHandheldBackup = false
 /** The launch options as they were before "Reset all", while what it saved is still the last backup. */
 let launchBeforeReset: LaunchOptions | null = null
 let presetBusy = false
@@ -1353,6 +1354,9 @@ function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('.share-settings button, .ps5-pill, .ps5-undo')) {
     btn.disabled = btn.dataset.action === 'export-settings' ? exportSettingsDisabled() : presetDisabled()
   }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-handheld"], [data-action="undo-handheld"]')) {
+    btn.disabled = presetDisabled() || runtimeBusy || updateInstalling || outsideGame
+  }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="replay-intro"]')) {
     btn.disabled = gameRuns()
   }
@@ -2012,6 +2016,12 @@ function renderQuickGraphicsInner(): string {
 
   return `
     <div class="quick-grid">
+      ${row(
+        'Handheld',
+        'Native · Series S · 900p · FSR Quality · 60 FPS cap · RT and frame generation off',
+        `<button type="button" class="btn sm primary" data-action="apply-handheld">Apply Handheld</button>` +
+          (hasHandheldBackup ? '<button type="button" class="btn sm" data-action="undo-handheld" title="Restore settings from before the first application">Undo</button>' : ''),
+      )}
       <div class="quick-item native-switch" data-engine="${native ? 'native' : 'classic'}">
         <div class="quick-copy">
           <label class="quick-label" for="quick-engine">Experimental: Native PC renderer</label>
@@ -4793,16 +4803,19 @@ async function refreshSettings(report = false): Promise<void> {
   if (savingCount > 0 || Object.keys(pendingSettingWrites).length > 0 || !config.paths.dataDir) return
   const request = ++settingsRequest
   const dataDir = config.paths.dataDir
-  const [snapshot, backup] = await Promise.allSettled([
+  const [snapshot, backup, handheld] = await Promise.allSettled([
     invoke<Values>('load_settings', { dataDir }),
     invoke<boolean>('has_settings_backup', { dataDir }),
+    invoke<boolean>('handheld_backup', { dataDir }),
   ])
   if (request !== settingsRequest || dataDir !== config.paths.dataDir) return
   const changed = snapshot.status === 'fulfilled' && JSON.stringify(snapshot.value) !== JSON.stringify(values)
   const backupChanged = backup.status === 'fulfilled' && backup.value !== hasSettingsBackup
   if (snapshot.status === 'fulfilled') values = snapshot.value
   if (backup.status === 'fulfilled') hasSettingsBackup = backup.value
-  if (changed || (backupChanged && tab === 'Settings' && settingsTab === 'graphics')) {
+  const handheldChanged = handheld.status === 'fulfilled' && handheld.value !== hasHandheldBackup
+  if (handheld.status === 'fulfilled') hasHandheldBackup = handheld.value
+  if (changed || handheldChanged || (backupChanged && tab === 'Settings' && settingsTab === 'graphics')) {
     refreshSettingsViewPreservingFocus()
   }
   if (report) {
@@ -4829,6 +4842,7 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
       settingsRequest++
       values = {}
       hasSettingsBackup = false
+      hasHandheldBackup = false
       await refreshSettings()
       if (previous) {
         setNotice(`Data folder changed. Existing saves in "${previous}" were not moved — use PC Setup → Import Saves if you want to copy them here.`)
@@ -4942,7 +4956,7 @@ async function mayPlayWithoutMaxRt(): Promise<boolean> {
 }
 
 async function launchProcess(kind: ProcessKind, benchmark = false): Promise<void> {
-  if (isBusyProcess() || runtimeBusy) return
+  if (isBusyProcess() || runtimeBusy || presetBusy) return
   if (kind === 'play' && !ready) return
   if (kind === 'play' && !await mayPlayWithoutMaxRt()) return
   starting = true
@@ -5424,6 +5438,39 @@ async function importSettings(): Promise<void> {
   presetBusy = false
   updateChrome()
   refreshSettingsViewPreservingFocus()
+}
+
+async function changeHandheld(undo: boolean): Promise<void> {
+  if (presetDisabled() || runtimeBusy || updateInstalling || outsideGame) return
+  const dataDir = config.paths.dataDir
+  presetBusy = true
+  updateChrome()
+  try {
+    void flushSettingWrites()
+    await queueSettingsWrite(async previousSaved => {
+      if (!previousSaved) return
+      await configQueue
+      if (isBusyProcess() || outsideGame || dataDir !== config.paths.dataDir) return
+      const result = await invoke<{ launch: LaunchOptions; values: Values; canUndo: boolean }>(
+        'handheld_preset', { config, undo },
+      )
+      config.launch = result.launch
+      values = result.values
+      hasHandheldBackup = result.canUndo
+      customResOpen = false
+      scheduleSetupRefresh()
+      void refreshMfgStatus()
+      const missing = ['agility', 'sdl', 'fsr'].filter(id =>
+        packages.some(p => p.id === id && p.status !== 'Verified'))
+      setNotice(undo ? 'Restored your previous handheld settings.' :
+        'Handheld applied. Native at 900p with FSR Quality. ' +
+        (missing.length ? 'Check D3D12, SDL3 and FSR in Runtimes before playing.' : 'Use Undo to restore your previous settings.'))
+    })
+  } finally {
+    presetBusy = false
+    refreshSettingsViewPreservingFocus()
+    updateChrome()
+  }
 }
 
 function applyBestPreset(): void {
@@ -6342,6 +6389,10 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       drawSettingsTabContent()
       break
     }
+    case 'apply-handheld':
+    case 'undo-handheld':
+      await changeHandheld(name === 'undo-handheld')
+      break
     case 'apply-best-preset':
       applyBestPreset()
       break

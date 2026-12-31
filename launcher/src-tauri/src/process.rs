@@ -972,6 +972,13 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_GAME_DIR", &paths.game_dir)
         .env("LARP_CACHE_DIR", &paths.cache_dir);
     let launch = &config.launch;
+    if launch.handheld_streaming && native::chosen(config) {
+        child.env("LARP_PC_HANDHELD", "1");
+        // The separate experimental shortcut remains the explicit opt-in.
+        if std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() != Ok("1") {
+            child.env("LARP_PC_PHOENIX_SHADOWS", "0");
+        }
+    }
     if paths.data_dir.is_absolute() {
         // Preparation reads the same settings.ini (including postfx_strips) as Play.
         child.env("LARP_DATA_DIR", &paths.data_dir);

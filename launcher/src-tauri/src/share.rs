@@ -22,6 +22,7 @@ const MAX_SETTINGS: usize = 1000;
 /// migration flags.
 const LOCAL_LAUNCH: &[&str] = &[
     "engine",
+    "handheldStreaming",
     "resolution",
     "display",
     "ultrawide",

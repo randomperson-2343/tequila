@@ -19,6 +19,8 @@ jobs:
     needs: prepare
     runs-on: windows-latest
     steps:
+      - name: Preserve repository line endings for locale checks
+        run: git config --global core.autocrlf false
       - name: Checkout repository
         uses: actions/checkout@v4
         with:

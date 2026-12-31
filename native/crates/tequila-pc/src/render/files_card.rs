@@ -147,6 +147,20 @@ impl Default for Budgets {
     }
 }
 
+// Opt-in: reduce peak texture traffic on bandwidth-limited handhelds. The normal
+// pressure scaler still applies, and explicit per-budget settings take priority.
+fn streaming_budgets(handheld: bool, at_once: Option<&str>, finer: Option<&str>) -> Budgets {
+    let defaults = if handheld {
+        Budgets { at_once: AT_ONCE / 2, finer: FINER_A_FRAME / 2 }
+    } else {
+        Budgets::default()
+    };
+    Budgets {
+        at_once: parse_budget("LARP_PC_FILE_AT_ONCE_MIB", at_once, defaults.at_once),
+        finer: parse_budget("LARP_PC_FILE_FINER_MIB", finer, defaults.finer),
+    }
+}
+
 /// Parses one of [`Budgets`], in whole MiB, into bytes. Unset, empty and anything but a whole number above zero leave
 /// `usual`; a number outside [`BUDGET_MIB`] counts as the nearer end of it.
 fn parse_budget(name: &str, value: Option<&str>, usual: u64) -> u64 {
@@ -205,10 +219,11 @@ impl Options {
             normal_heap: normal_heap(std::env::var("LARP_PC_FILES_CARD_HEAP_MIB").ok().as_deref()),
             heap_trace: std::env::var("LARP_PC_FILES_CARD_HEAP_TRACE").as_deref() == Ok("1"),
             new_budget: parse_new_budget(std::env::var("LARP_PC_FILE_NEW_MS").ok().as_deref()),
-            budgets: Budgets {
-                at_once: parse_budget("LARP_PC_FILE_AT_ONCE_MIB", std::env::var("LARP_PC_FILE_AT_ONCE_MIB").ok().as_deref(), AT_ONCE),
-                finer: parse_budget("LARP_PC_FILE_FINER_MIB", std::env::var("LARP_PC_FILE_FINER_MIB").ok().as_deref(), FINER_A_FRAME),
-            },
+            budgets: streaming_budgets(
+                std::env::var("LARP_PC_HANDHELD").as_deref() == Ok("1"),
+                std::env::var("LARP_PC_FILE_AT_ONCE_MIB").ok().as_deref(),
+                std::env::var("LARP_PC_FILE_FINER_MIB").ok().as_deref(),
+            ),
             #[cfg(test)]
             in_world_override: None,
         }
@@ -3539,6 +3554,16 @@ mod tests {
         assert_eq!(parse_budget("TEST", Some("256"), AT_ONCE), 256 << 20);
         assert_eq!(parse_budget("TEST", Some("257"), AT_ONCE), most << 20);
         assert_eq!(parse_budget("TEST", Some(&u64::MAX.to_string()), AT_ONCE), most << 20);
+    }
+
+    #[test]
+    fn handheld_upload_budgets_preserve_explicit_overrides() {
+        assert_eq!(streaming_budgets(false, None, None), Budgets::default());
+        let half = Budgets { at_once: 32 << 20, finer: 24 << 20 };
+        assert_eq!(streaming_budgets(true, None, None), half);
+        assert_eq!(streaming_budgets(true, Some("40"), None), Budgets { at_once: 40 << 20, ..half });
+        assert_eq!(streaming_budgets(true, None, Some("8")), Budgets { finer: 8 << 20, ..half });
+        assert_eq!(streaming_budgets(true, Some("0"), Some("")), half);
     }
 
     #[test]

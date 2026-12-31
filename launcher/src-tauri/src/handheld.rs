@@ -285,18 +285,18 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, b"keep").unwrap();
         }
-        let raw = format!("set LARP_PC_FILE_FINER_MIB=19\r\n{BEGIN}\r\n{}\r\n{}\r\n{}\r\n{END}\r\nLARP_LOG=debug",
+        let raw = format!("set LARP_PC_FILE_FINER_MIB=19\r\n{BEGIN}\r\n{}\r\n{}\r\n{}\r\n{END}\r\nLARP_PC_TURN_SMOOTH=0",
             TUNING[0], TUNING[2], TUNING[3]);
         config.launch.debug_vars = raw;
         for mode in [Mode::Standard, Mode::Shadows, Mode::Standard, Mode::Undo] {
             let applied = change(base, &config, mode).unwrap();
             config.launch = applied.launch;
             let debug = crate::process::debug_vars(&config.launch.debug_vars);
-            assert!(debug.problems.is_empty());
+            assert!(debug.problems.is_empty(), "{:?}", debug.problems);
             let val = |name: &str| debug.active.iter().find(|(key,_)| key == name).map(|(_,v)| v.clone());
             assert_eq!(val("LARP_PC_FILE_FINER_MIB").as_deref(), Some("19"));
             assert_eq!(val("LARP_PC_FILE_AT_ONCE_MIB").as_deref(), Some("32"));
-            assert_eq!(val("LARP_LOG").as_deref(), Some("debug"));
+            assert_eq!(val("LARP_PC_TURN_SMOOTH").as_deref(), Some("0"));
             let enabled = mode != Mode::Standard;
             assert_eq!(val("LARP_CSM_LAMBDA").as_deref(), enabled.then_some("0.92"));
             assert_eq!(val("LARP_LOCAL_TIER_BOOST").as_deref(), enabled.then_some("1.25"));

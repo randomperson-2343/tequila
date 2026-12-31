@@ -81,6 +81,7 @@ fn reply<T>(result: Result<T>) -> Reply<T> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Bootstrap {
+    phoenix_shadow_shortcut: bool,
     app_version: String,
     config: Config,
     config_path: PathBuf,
@@ -127,6 +128,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         config,
         config_path: state.base.join("launcher-config.json"),
+        phoenix_shadow_shortcut: process::phoenix_shadow_shortcut(),
         default_launch: LaunchOptions::default(),
         definitions: settings::definitions(),
         notice,

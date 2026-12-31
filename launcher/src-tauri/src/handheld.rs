@@ -139,6 +139,7 @@ mod tests {
         config.launch.debug_vars = "LARP_LOG=debug".into();
         config.launch.resolution = "1920x1080".into();
         config.launch.vsync = true;
+        config.launch.phoenix_shadows = true;
         config.launch.frame_cap = "30".into();
         let initial = config.launch.clone();
         let prior = settings::save(&dir, &Values::from([
@@ -147,6 +148,7 @@ mod tests {
         ])).unwrap();
         let applied = change(base, &config, false).unwrap();
         assert_eq!(snapshot(&applied.launch, &applied.values).unwrap(), target());
+        assert!(applied.launch.phoenix_shadows);
         assert_eq!(applied.values["first_person"], "on");
         assert_eq!(applied.launch.debug_vars, initial.debug_vars);
         assert!(!fs::read_to_string(backup(&dir)).unwrap().contains("LARP_LOG"));

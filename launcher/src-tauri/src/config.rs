@@ -70,6 +70,9 @@ pub struct LaunchOptions {
     pub engine: String,
     #[serde(default)]
     pub handheld_streaming: bool,
+    /// Independent of the handheld preset. The native renderer checks the adapter.
+    #[serde(default)]
+    pub phoenix_shadows: bool,
     pub console: String,
     pub resolution: String,
     /// Target monitor index (`"default"` or `"1"`..=`"16"`, passed via `LARP_DISPLAY`).
@@ -296,6 +299,7 @@ impl Default for LaunchOptions {
         Self {
             engine: DEFAULT_ENGINE.into(),
             handheld_streaming: false,
+            phoenix_shadows: false,
             console: default_console().into(),
             resolution: DEFAULT.into(),
             display: DEFAULT.into(),
@@ -1907,6 +1911,21 @@ mod tests {
         assert!(json.contains(r#""amdFoliageFix":true"#), "{json}");
         let back: Config = serde_json::from_str(&json).unwrap();
         assert!(back.launch.amd_foliage_fix);
+    }
+
+    #[test]
+    fn phoenix_shadows_default_off_and_persist_locally() {
+        let mut cfg: Config = serde_json::from_str(r#"{"launch":{"handheldStreaming":true}}"#).unwrap();
+        assert!(!cfg.launch.phoenix_shadows);
+        assert!(!Config::default().launch.phoenix_shadows);
+        for on in [true, false] {
+            cfg.launch.phoenix_shadows = on;
+            let value = serde_json::to_value(&cfg).unwrap();
+            assert_eq!(value["launch"]["phoenixShadows"], on);
+            cfg = serde_json::from_value(value).unwrap();
+            assert_eq!(cfg.launch.phoenix_shadows, on);
+            assert!(cfg.launch.handheld_streaming);
+        }
     }
 
     #[test]

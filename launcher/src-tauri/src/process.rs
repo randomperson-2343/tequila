@@ -933,6 +933,10 @@ pub fn preview_launch_command(config: &Config, base: &Path) -> Result<LaunchComm
     })
 }
 
+pub fn phoenix_shadow_shortcut() -> bool {
+    std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() == Ok("1")
+}
+
 fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> {
     let dry_run = is_dry_run();
     let paths = &config.paths;
@@ -979,7 +983,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         if launch.handheld_streaming || std::env::var("LARP_PC_HANDHELD").as_deref() == Ok("1") {
             child.env("LARP_PC_HANDHELD", "1");
         }
-        if std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() == Ok("1") {
+        if launch.rdna2_shadow_fix && (launch.phoenix_shadows || phoenix_shadow_shortcut()) {
             child.env("LARP_PC_PHOENIX_SHADOWS", "1");
         }
     }
@@ -3964,6 +3968,36 @@ mod tests {
         }
         assert!(closed, "end of prepare_command");
         keys
+    }
+
+    #[test]
+    fn phoenix_shadows_reach_native_play_and_shader_preparation_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        shader_fixture(root);
+        fs::write(root.join(GAME_EXE), b"exe").unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.game_dir = root.into();
+        cfg.paths.larp_exe = root.join("tequila.exe");
+        cfg.paths.cache_dir = root.join("cache");
+        cfg.paths.data_dir = root.join("data");
+        for engine in [config::ENGINE_NATIVE, config::ENGINE_CLASSIC] {
+            cfg.launch.engine = engine.into();
+            for master in [true, false] {
+                cfg.launch.rdna2_shadow_fix = master;
+                for enabled in [false, true, false] {
+                    cfg.launch.phoenix_shadows = enabled;
+                    for kind in [Kind::Play, Kind::Shaders] {
+                        let child = prepare_command(&cfg, root, kind).unwrap();
+                        let get = |key: &str| child.get_envs().find(|(k, _)| *k == key)
+                            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+                        let active = engine == config::ENGINE_NATIVE && master && enabled;
+                        assert_eq!(get("LARP_PC_PHOENIX_SHADOWS").as_deref(), active.then_some("1"));
+                        assert_eq!(get("LARP_PC_HANDHELD"), None);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

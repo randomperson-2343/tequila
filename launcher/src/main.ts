@@ -10,6 +10,7 @@ import { initLiquidGlass } from './liquid-glass'
 import { LAUNCHER_LANGUAGES, getLanguagePreference, readLanguagePreference, setLanguage, t, watchDom } from './i18n'
 import { initPicker } from './picker/picker'
 import { gpuVendor } from './gpu-vendor'
+import { phoenixShadowSwitch } from './phoenix-shadows'
 import { maxRtLoss } from './max-rt'
 import { askAboutMaxRt } from './max-rt-dialog'
 import { hasReleaseNotes } from './release-notes'
@@ -1354,6 +1355,8 @@ function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('.share-settings button, .ps5-pill, .ps5-undo')) {
     btn.disabled = btn.dataset.action === 'export-settings' ? exportSettingsDisabled() : presetDisabled()
   }
+  const shadows = el<HTMLInputElement>('quick-phoenix-shadows')
+  if (shadows) shadows.disabled = shadows.dataset.locked === 'true' || presetBusy || updateInstalling || runtimeBusy || isBusyProcess() || outsideGame
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="apply-handheld"], [data-action="undo-handheld"]')) {
     btn.disabled = presetDisabled() || runtimeBusy || updateInstalling || outsideGame
   }
@@ -2022,6 +2025,7 @@ function renderQuickGraphicsInner(): string {
         `<button type="button" class="btn sm primary" data-action="apply-handheld">Apply Handheld</button>` +
           (hasHandheldBackup ? '<button type="button" class="btn sm" data-action="undo-handheld" title="Restore settings from before the first application">Undo</button>' : ''),
       )}
+      ${phoenixShadowSwitch(config.launch, gpuVendor(hardware), boot.phoenixShadowShortcut, settingValue('ray_tracing') === 'off')}
       <div class="quick-item native-switch" data-engine="${native ? 'native' : 'classic'}">
         <div class="quick-copy">
           <label class="quick-label" for="quick-engine">Experimental: Native PC renderer</label>
@@ -5211,7 +5215,7 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
   // console, Series S lighter, Series X with the finest textures (↺ restores).
   if (consoleChange) void replaceSettings('apply_console_preset', value as string)
   const field = launchFields.find(f => f.key === key)
-  const label =
+  const label = key === 'phoenixShadows' ? 'Experimental RDNA 3 shadows' :
     key === 'resolution'
       ? 'Resolution'
       : key === 'display'

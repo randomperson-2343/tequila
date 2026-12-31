@@ -23,6 +23,7 @@ const MAX_SETTINGS: usize = 1000;
 const LOCAL_LAUNCH: &[&str] = &[
     "engine",
     "handheldStreaming",
+    "phoenixShadows",
     "resolution",
     "display",
     "ultrawide",

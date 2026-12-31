@@ -2049,6 +2049,7 @@ html[data-tabbing] .select-native:focus-visible:not([data-picking]) {
   width: 168px;
 }
 
+.quick-item.handheld-profiles,
 .quick-item:has(.segmented > :nth-child(7)) {
   grid-column: 1 / -1;
 }

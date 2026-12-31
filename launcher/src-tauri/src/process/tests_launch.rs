@@ -126,3 +126,36 @@ fn a_budget_left_out_reaches_neither_engine() {
     assert!(fit_stream_budget(&mut cfg.launch, 5921 << 20, false).is_some());
     assert_eq!(given(&cfg), (false, false));
 }
+
+#[test]
+fn handheld_profiles_reach_native_play_after_launcher_restart() {
+    use crate::handheld::{change, Mode};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    shader_fixture(root);
+    fs::write(root.join(GAME_EXE), b"exe").unwrap();
+    let mut cfg = Config::default();
+    cfg.paths.game_dir = root.into();
+    cfg.paths.larp_exe = root.join("tequila.exe");
+    cfg.paths.cache_dir = root.join("cache");
+    cfg.paths.data_dir = root.join("data");
+    for mode in [Mode::Standard, Mode::Shadows, Mode::Standard] {
+        change(root, &cfg, mode).unwrap();
+        cfg = Config::parse_saved(&fs::read(root.join("launcher-config.json")).unwrap()).unwrap();
+        assert_eq!(cfg.launch.engine, config::ENGINE_NATIVE);
+        let saved = settings::load(&cfg.paths.data_dir).unwrap();
+        assert_eq!(saved["ray_tracing"], "off");
+        assert_eq!(saved["upscaler"], "fsr");
+        assert_eq!(saved["upscaler_mode"], "quality");
+        let child = prepare_command(&cfg, root, Kind::Play).unwrap();
+        let env = |name: &str| child.get_envs().find(|(k, _)| *k == OsStr::new(name))
+            .and_then(|(_, v)| v).and_then(OsStr::to_str);
+        assert_eq!(env("LARP_RESOLUTION"), Some("1600x900"));
+        assert_eq!(env("LARP_FRAME_CAP"), Some("60"));
+        assert_eq!(env("LARP_PC_FILE_AT_ONCE_MIB"), Some("32"));
+        assert_eq!(env("LARP_PC_FILE_FINER_MIB"), Some("24"));
+        assert_eq!(env("LARP_CSM_LAMBDA"), (mode == Mode::Shadows).then_some("0.92"));
+        assert_eq!(env("LARP_LOCAL_TIER_BOOST"), (mode == Mode::Shadows).then_some("1.25"));
+        assert_eq!(env("LARP_SHADOW_FIX"), None);
+    }
+}

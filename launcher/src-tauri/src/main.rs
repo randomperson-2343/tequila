@@ -13,6 +13,7 @@ mod flicker_test;
 mod foreground;
 mod game_state;
 mod hardware;
+mod handheld;
 mod marketplace;
 mod migrate;
 mod mods;
@@ -1418,6 +1419,8 @@ fn main() {
             ps5_pro_preset_values,
             ps5_pro_rt_preset_values,
             import_settings,
+            handheld::handheld_preset,
+            handheld::handheld_backup,
             has_settings_backup,
             apply_ps5_pro_preset,
             apply_ps5_pro_rt_preset,

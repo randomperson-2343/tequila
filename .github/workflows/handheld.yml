@@ -1,0 +1,149 @@
+name: Handheld profiles for Windows 1.1.0
+on:
+  push:
+    branches: [test/handheld-1.1.0]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      build_id: ${{ steps.meta.outputs.build_id }}
+    steps:
+      - id: meta
+        shell: bash
+        run: echo "build_id=${GITHUB_SHA:0:12}-$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
+
+  build-launcher:
+    needs: prepare
+    env:
+      HANDHELD_RUNTIME_BUILD: 156812b6f3e6-20261231111311
+    runs-on: windows-latest
+    steps:
+      - name: Preserve repository line endings for locale checks
+        run: git config --global core.autocrlf false
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rust cache (launcher)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "launcher/src-tauri"
+          cache-on-failure: true
+          save-if: "true"
+
+      - name: Build launcher web UI
+        shell: pwsh
+        working-directory: launcher
+        env:
+          COREPACK_ENABLE_AUTO_PIN: '0'
+        run: |
+          $ErrorActionPreference = 'Continue'
+          pnpm install --frozen-lockfile --config.strict-dep-builds=false
+          if ($LASTEXITCODE -ne 0) { throw "pnpm install failed with exit code $LASTEXITCODE." }
+          node --experimental-strip-types --test (Get-ChildItem tests/*.test.mjs).FullName
+          if ($LASTEXITCODE -ne 0) { throw "Launcher tests failed" }
+          pnpm run build
+          if ($LASTEXITCODE -ne 0) { throw "pnpm run build failed with exit code $LASTEXITCODE." }
+
+      - name: Build launcher executable
+        shell: pwsh
+        env:
+          BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Item -LiteralPath $env:GITHUB_WORKSPACE).FullName
+          $launcherTargetDir = Join-Path $repo 'launcher\src-tauri\target'
+
+          $user = [Environment]::GetFolderPath('UserProfile')
+          $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $user '.cargo' }
+          $rustup = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $user '.rustup' }
+          $remap = @(
+            "--remap-path-prefix=$user=~",
+            "--remap-path-prefix=$repo=tequila",
+            "--remap-path-prefix=$rustup=rustup",
+            "--remap-path-prefix=$cargo=cargo"
+          )
+
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          $env:CARGO_ENCODED_RUSTFLAGS = $remap -join [string][char]0x1F
+          $env:CARGO_TARGET_DIR = $launcherTargetDir
+          $env:TEQUILA_BUILD_ID = $env:BUILD_ID
+          if (-not $env:TEQUILA_BUILD_ID) { throw 'BUILD_ID env var is empty.' }
+
+          Push-Location -LiteralPath (Join-Path $repo 'launcher\src-tauri')
+          try {
+            $ErrorActionPreference = 'Continue'
+            cargo test --release --locked -- handheld_ follows_the_engine_of_this_launchers_release bundled_sidecars_require_a_matching_pack_and_runtime every_key_prepare_command_sets_is_managed native_radeon_options_follow_engine_and_launch_kind export_leaves_out_this_pc
+            if ($LASTEXITCODE -ne 0) { throw "Handheld tests failed" }
+            cargo build --release --locked
+            if ($LASTEXITCODE -ne 0) { throw "Launcher build failed with exit code $LASTEXITCODE." }
+          } finally {
+            Pop-Location
+          }
+
+          $ErrorActionPreference = 'Stop'
+          $launcherExe = Join-Path $launcherTargetDir 'release\tequila-launcher.exe'
+          if (-not (Test-Path -LiteralPath $launcherExe -PathType Leaf)) {
+            throw "Missing launcher executable at '$launcherExe'."
+          }
+
+      - name: Upload tested Windows launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: handheld-launcher
+          path: launcher/src-tauri/target/release/tequila-launcher.exe
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build-launcher]
+    if: github.repository == 'randomperson-2343/tequila'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: handheld-launcher
+      - name: Verify and publish standalone launcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+        run: |
+          set -eu
+          app=tequila-launcher.exe
+          file "$app" | grep 'PE32+.*x86-64'
+          grep -aFq "TEQUILA-BUILD-ID:$BUILD_ID;" "$app"
+          grep -aFq 'handheld_preset' "$app"
+          grep -aFq 'handheld-110-before.json' "$app"
+          cat >notes.md <<'NOTES'
+          Unofficial Windows x64 launcher for [Tequila 1.1.0](https://github.com/recompdev/tequila/releases/tag/v1.1.0). This unsigned build contains the regular launcher with two handheld profiles. It requires the existing 1.1.0 installation.
+
+          1. Close the game and launcher. Keep a copy of your current launcher outside the installation folder.
+          2. Replace only `tequila-launcher.exe`. Open it and go to **Play → Quick settings → Handheld**.
+          3. Select **Standard** or **Enhanced shadows**. The launcher saves your choice. **Undo** restores the settings from before the first selection in this build.
+
+          Both use Native, Series S, 1600 × 900, FSR Quality, a 60 FPS cap and reduced texture uploads. HDR, VSync, ray tracing and frame generation are off. Enhanced shadows prioritizes nearby sun and lamp shadows with ray tracing off. It is experimental and may cost performance.
+
+          The launcher recognizes the previous 1.1.0 profile helper's settings and keeps separate Debug overrides. No helper or manual shader rebuild is required. The original runtime handles its own first-launch pack update. If you change GPU, driver or graphics settings, Tequila may prepare additional pipelines.
+
+          No runtime, game data or saves are included. A future official launcher update can replace the handheld interface.
+          NOTES
+          printf '\nSHA-256\n\n`%s`\n' "$(sha256sum "$app" | cut -d' ' -f1)" >> notes.md
+          gh release create v1.1.0-handheld.1 "$app" --target "$GITHUB_SHA" --prerelease --title 'Tequila 1.1.0 | Handheld launcher' --notes-file notes.md

@@ -554,7 +554,7 @@ impl Config {
                     && follow_matching_engine(
                         &mut config.paths,
                         dir,
-                        env!("TEQUILA_BUILD_ID"),
+                        crate::handheld::RUNTIME_BUILD,
                         crate::updater::installed_build_id,
                     )
                 {

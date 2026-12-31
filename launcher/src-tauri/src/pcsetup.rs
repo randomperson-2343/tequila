@@ -1332,7 +1332,7 @@ pub(crate) fn repair_bundled_sidecars(config: &Config, dir: &Path) -> Result<usi
         let path = &config.paths.larp_exe;
         let id = crate::updater::installed_build_id(path);
         let reason = match id.as_deref() {
-            Some(env!("TEQUILA_BUILD_ID")) => return Ok(()),
+            Some(crate::handheld::RUNTIME_BUILD) => return Ok(()),
             Some(_) => "is from an older or different release",
             None => "has no readable release ID and may be from an older or different release",
         };

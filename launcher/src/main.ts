@@ -1,3 +1,4 @@
+import { handheldRow, type HandheldMode } from './handheld'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -264,6 +265,7 @@ let packages: Package[] = []
 let runtimesChecked = false
 let runtimeRequest = 0
 let settingsRequest = 0
+let hasHandheldBackup = false
 let hasSettingsBackup = false
 /** The launch options as they were before "Reset all", while what it saved is still the last backup. */
 let launchBeforeReset: LaunchOptions | null = null
@@ -1501,7 +1503,7 @@ function updateChrome(): void {
         : 'Play'
     quickLaunch.innerHTML = `${isRunning ? icons.stop : icons.play}<span>${label}</span>`
     quickLaunch.classList.toggle('is-running', isRunning)
-    quickLaunch.disabled = stopping || starting || clearingShaders || runtimeBusy || updateInstalling || (!isRunning && !ready)
+    quickLaunch.disabled = presetBusy || stopping || starting || clearingShaders || runtimeBusy || updateInstalling || (!isRunning && !ready)
     quickLaunch.title = !isRunning && !ready ? 'Finish setup on the Play page first' : ''
   }
 
@@ -1531,6 +1533,9 @@ function updateChrome(): void {
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="replay-intro"]')) {
     btn.disabled = gameRuns()
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.handheld-profiles button')) {
+    btn.disabled = handheldDisabled()
   }
   updateResetButtons()
 }
@@ -2318,6 +2323,7 @@ function renderQuickGraphicsInner(): string {
 
   return `
     <div class="quick-grid">
+      ${handheldRow(config.launch, settingValue, hasHandheldBackup, handheldDisabled())}
       <div class="quick-item native-switch" data-engine="${native ? 'native' : 'classic'}">
         <div class="quick-copy">
           <label class="quick-label" for="quick-engine">Experimental: Native PC renderer</label>
@@ -5414,10 +5420,11 @@ async function refreshSettings(report = false): Promise<void> {
   if (savingCount > 0 || Object.keys(pendingSettingWrites).length > 0 || !config.paths.dataDir) return
   const request = ++settingsRequest
   const dataDir = config.paths.dataDir
-  const [snapshot, backup, inFile] = await Promise.allSettled([
+  const [snapshot, backup, inFile, handheld] = await Promise.allSettled([
     invoke<Values>('load_settings', { dataDir }),
     invoke<boolean>('has_settings_backup', { dataDir }),
     invoke<string | null>('chosen_resolution', { dataDir }),
+    invoke<boolean>('handheld_backup', { dataDir }),
   ])
   if (request !== settingsRequest || dataDir !== config.paths.dataDir) return
   const changed = snapshot.status === 'fulfilled' && JSON.stringify(snapshot.value) !== JSON.stringify(values)
@@ -5426,7 +5433,9 @@ async function refreshSettings(report = false): Promise<void> {
   if (snapshot.status === 'fulfilled') values = snapshot.value
   if (backup.status === 'fulfilled') hasSettingsBackup = backup.value
   if (inFile.status === 'fulfilled') gameResolution = inFile.value
-  if (changed || resolutionChanged || (backupChanged && tab === 'Settings' && settingsTab === 'graphics')) {
+  const handheldChanged = handheld.status === 'fulfilled' && handheld.value !== hasHandheldBackup
+  if (handheld.status === 'fulfilled') hasHandheldBackup = handheld.value
+  if (changed || handheldChanged || resolutionChanged || (backupChanged && tab === 'Settings' && settingsTab === 'graphics')) {
     refreshSettingsViewPreservingFocus()
   }
   if (report) {
@@ -5455,6 +5464,7 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
       values = {}
       gameResolution = null
       hasSettingsBackup = false
+      hasHandheldBackup = false
       await refreshSettings()
       if (previous) {
         setNotice(`Data folder changed. Existing saves in "${previous}" were not moved — use PC Setup → Import Saves if you want to copy them here.`)
@@ -5568,6 +5578,7 @@ async function mayPlayWithoutMaxRt(): Promise<boolean> {
 }
 
 async function launchProcess(kind: ProcessKind, benchmark = false, flicker = false): Promise<void> {
+  if (presetBusy) return
   if (isBusyProcess() || runtimeBusy) return
   if (kind === 'play' && !ready) return
   if (kind === 'play' && !await mayPlayWithoutMaxRt()) return
@@ -6077,6 +6088,45 @@ async function importSettings(): Promise<void> {
   settleXemfgMultiplier()
   updateChrome()
   refreshSettingsViewPreservingFocus()
+}
+
+function handheldDisabled(): boolean {
+  return presetDisabled() || runtimeBusy || updateInstalling || outsideGame
+}
+
+async function changeHandheld(mode: HandheldMode): Promise<void> {
+  if (handheldDisabled()) return
+  const dataDir = config.paths.dataDir
+  presetBusy = true
+  updateChrome()
+  try {
+    void flushSettingWrites()
+    await queueSettingsWrite(async previousSaved => {
+      if (!previousSaved) return
+      await configQueue
+      if (isBusyProcess() || runtimeBusy || updateInstalling || outsideGame || dataDir !== config.paths.dataDir) return
+      const result = await invoke<{ launch: LaunchOptions; values: Values; canUndo: boolean }>(
+        'handheld_preset', { config, mode },
+      )
+      if (dataDir !== config.paths.dataDir) return
+      config.launch = result.launch
+      values = result.values
+      hasHandheldBackup = result.canUndo
+      customResOpen = false
+      launchBeforeReset = null
+      scheduleSetupRefresh()
+      void refreshMfgStatus()
+      const missing = ['agility', 'sdl', 'fsr'].some(id => packages.some(p => p.id === id && p.status !== 'Verified'))
+      const label = mode === 'shadows' ? 'Enhanced shadows' : 'Standard'
+      setNotice(mode === 'undo' ? 'Previous settings restored.' :
+        `Handheld · ${label} applied. Ray tracing is off. ` +
+          (missing ? 'Check D3D12, SDL3 and FSR in Runtimes.' : 'Select Play to start.'))
+    })
+  } finally {
+    presetBusy = false
+    refreshSettingsViewPreservingFocus()
+    updateChrome()
+  }
 }
 
 function applyBestPreset(): void {
@@ -7029,6 +7079,11 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'export-settings':
       await exportSettings()
+      break
+    case 'handheld-standard':
+    case 'handheld-shadows':
+    case 'handheld-undo':
+      await changeHandheld(name === 'handheld-undo' ? 'undo' : name === 'handheld-shadows' ? 'shadows' : 'standard')
       break
     case 'import-settings':
       await importSettings()

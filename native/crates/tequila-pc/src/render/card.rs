@@ -30,17 +30,20 @@ mod residency;
 pub(super) enum Radeon {
     /// The RX 6000 cards, and those inside a processor of that time.
     Rdna2,
-    /// The RX 7000 cards for sure.
+    /// Known RDNA 3 discrete adapters and Phoenix integrated graphics.
     Rdna3,
     /// Every other.
     Later,
 }
 
+// The device ID identifies the graphics family, not a particular handheld or its memory split.
+const PHOENIX: u32 = 0x15bf;
+
 impl Radeon {
     /// By a card's maker and number.
     fn of(vendor: u32, device: u32) -> Option<Radeon> {
         (vendor == 0x1002).then_some(match device {
-            0x744c | 0x747e | 0x73f0 | 0x7480 | 0x7483 | 0x7499 | 0x749f => Radeon::Rdna3,
+            0x744c | 0x747e | 0x73f0 | 0x7480 | 0x7483 | 0x7499 | 0x749f | PHOENIX => Radeon::Rdna3,
             0x73a0..=0x73ff | 0x7420..=0x743f | 0x163f | 0x1435 | 0x1681 | 0x164e | 0x13c0 | 0x1506 => Radeon::Rdna2,
             _ => Radeon::Later,
         })
@@ -50,10 +53,18 @@ impl Radeon {
 // Keep scheduling and acceleration structure workarounds independent of shader eligibility.
 // Later includes unrelated devices. Only opt in the two RX 9000 PCI IDs.
 pub(super) fn shadow_gpu() -> bool {
-    shadow_card(radeon(), get().map(|card| card.pci_device))
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let device = get().map(|card| card.pci_device);
+    let experimental = device == Some(PHOENIX)
+        && *ENABLED.get_or_init(|| std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() == Ok("1"));
+    shadow_card(radeon(), device, experimental)
 }
 
-fn shadow_card(kind: Option<Radeon>, device: Option<u32>) -> bool {
+fn shadow_card(kind: Option<Radeon>, device: Option<u32>, experimental: bool) -> bool {
+    // Keep Phoenix out of the default shader allowlist until validated on hardware.
+    if device == Some(PHOENIX) {
+        return experimental && kind == Some(Radeon::Rdna3);
+    }
     matches!(kind, Some(Radeon::Rdna2 | Radeon::Rdna3))
         || (kind == Some(Radeon::Later) && matches!(device, Some(0x7550 | 0x7590)))
 }
@@ -537,11 +548,11 @@ mod tests {
     #[test]
     fn shadow_devices_are_explicit() {
         for id in [0x73bf, 0x744c, 0x747e, 0x7480, 0x7550, 0x7590] {
-            assert!(super::shadow_card(Radeon::of(0x1002, id), Some(id)));
-            assert!(!super::shadow_card(Radeon::of(0x10de, id), Some(id)));
+            assert!(super::shadow_card(Radeon::of(0x1002, id), Some(id), false));
+            assert!(!super::shadow_card(Radeon::of(0x10de, id), Some(id), false));
         }
         for id in [0x15bf, 0x7551, 0xffff] {
-            assert!(!super::shadow_card(Radeon::of(0x1002, id), Some(id)));
+            assert!(!super::shadow_card(Radeon::of(0x1002, id), Some(id), false));
         }
     }
 
@@ -611,11 +622,21 @@ mod tests {
     }
 
     #[test]
+    fn phoenix_identification_keeps_shadow_opt_in_separate() {
+        let kind = Radeon::of(0x1002, 0x15bf);
+        assert_eq!(kind, Some(Radeon::Rdna3));
+        assert!(!shadow_card(kind, Some(0x15bf), false));
+        assert!(shadow_card(kind, Some(0x15bf), true));
+        assert!(!shadow_card(Radeon::of(0x10de, 0x15bf), Some(0x15bf), true));
+        assert!(!shadow_card(Radeon::of(0x1002, 0xffff), Some(0xffff), true));
+    }
+
+    #[test]
     fn amds_cards_are_told_apart() {
         let of = |device| Radeon::of(0x1002, device);
         assert_eq!([0x73df, 0x73ff, 0x73ef].map(of), [Some(Radeon::Rdna2); 3]);
         assert_eq!([0x744c, 0x73f0].map(of), [Some(Radeon::Rdna3); 2]);
-        assert_eq!([0x7550, 0x7590, 0x15bf].map(of), [Some(Radeon::Later); 3]);
+        assert_eq!([0x7550, 0x7590].map(of), [Some(Radeon::Later); 2]);
         assert_eq!(Radeon::of(0x10de, 0x73df), None);
     }
 

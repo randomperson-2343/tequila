@@ -3970,6 +3970,7 @@ mod tests {
     fn handheld_streaming_only_applies_to_native() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
+        shader_fixture(root);
         fs::write(root.join(GAME_EXE), b"exe").unwrap();
         let mut config = Config::default();
         config.paths.game_dir = root.to_path_buf();

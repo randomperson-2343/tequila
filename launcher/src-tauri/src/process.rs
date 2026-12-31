@@ -622,6 +622,8 @@ fn overlay_theme_env(theme: &config::Theme) -> String {
 /// launcher's settings. The settings page's own launch keys (`SETTINGS` entries with an `env`,
 /// such as `LARP_RESOLUTION`) are managed too, through [`is_managed_larp_env`].
 const MANAGED_LARP_ENV_KEYS: &[&str] = &[
+    "LARP_PC_HANDHELD",
+    "LARP_PC_PHOENIX_SHADOWS",
     "LARP_ENGINE",
     "LARP_LOG",
     "LARP_GAME_DIR",
@@ -972,11 +974,13 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .env("LARP_GAME_DIR", &paths.game_dir)
         .env("LARP_CACHE_DIR", &paths.cache_dir);
     let launch = &config.launch;
-    if launch.handheld_streaming && native::chosen(config) {
-        child.env("LARP_PC_HANDHELD", "1");
-        // The separate experimental shortcut remains the explicit opt-in.
-        if std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() != Ok("1") {
-            child.env("LARP_PC_PHOENIX_SHADOWS", "0");
+    if native::chosen(config) {
+        // Existing shortcuts opt in for a single launcher session.
+        if launch.handheld_streaming || std::env::var("LARP_PC_HANDHELD").as_deref() == Ok("1") {
+            child.env("LARP_PC_HANDHELD", "1");
+        }
+        if std::env::var("LARP_PC_PHOENIX_SHADOWS").as_deref() == Ok("1") {
+            child.env("LARP_PC_PHOENIX_SHADOWS", "1");
         }
     }
     if paths.data_dir.is_absolute() {
@@ -3960,6 +3964,27 @@ mod tests {
         }
         assert!(closed, "end of prepare_command");
         keys
+    }
+
+    #[test]
+    fn handheld_streaming_only_applies_to_native() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join(GAME_EXE), b"exe").unwrap();
+        let mut config = Config::default();
+        config.paths.game_dir = root.to_path_buf();
+        config.paths.larp_exe = root.join("tequila.exe");
+        config.paths.cache_dir = root.join("cache");
+        config.paths.data_dir = root.join("data");
+        config.launch.handheld_streaming = true;
+        for (engine, enabled) in [(config::ENGINE_NATIVE, true), (config::ENGINE_CLASSIC, false)] {
+            config.launch.engine = engine.into();
+            let cmd = prepare_command(&config, root, Kind::Play).unwrap();
+            let get = |key: &str| cmd.get_envs().find(|(k, _)| *k == key)
+                .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+            assert_eq!(get("LARP_PC_HANDHELD").as_deref(), enabled.then_some("1"));
+            assert_eq!(get("LARP_PC_PHOENIX_SHADOWS"), None);
+        }
     }
 
     #[test]

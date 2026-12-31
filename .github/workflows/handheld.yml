@@ -53,7 +53,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           pnpm install --frozen-lockfile --config.strict-dep-builds=false
           if ($LASTEXITCODE -ne 0) { throw "pnpm install failed with exit code $LASTEXITCODE." }
-          node --experimental-strip-types --test tests/*.test.mjs
+          node --experimental-strip-types --test (Get-ChildItem tests/*.test.mjs).FullName
           if ($LASTEXITCODE -ne 0) { throw "Launcher tests failed" }
           pnpm run build
           if ($LASTEXITCODE -ne 0) { throw "pnpm run build failed with exit code $LASTEXITCODE." }
@@ -86,7 +86,7 @@ jobs:
           Push-Location -LiteralPath (Join-Path $repo 'launcher\src-tauri')
           try {
             $ErrorActionPreference = 'Continue'
-            cargo test --release --locked handheld::tests
+            cargo test --release --locked -- handheld_ every_key_prepare_command_sets_is_managed
             if ($LASTEXITCODE -ne 0) { throw "Handheld tests failed" }
             cargo build --release --locked
             if ($LASTEXITCODE -ne 0) { throw "Launcher build failed with exit code $LASTEXITCODE." }
@@ -131,7 +131,7 @@ jobs:
 
   release:
     needs: build-launcher
-    if: github.repository == 'randomperson-2343/tequila' && github.event.created
+    if: github.repository == 'randomperson-2343/tequila'
     runs-on: ubuntu-latest
     permissions:
       contents: write
